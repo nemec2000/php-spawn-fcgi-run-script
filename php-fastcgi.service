@@ -1,0 +1,21 @@
+[Unit]
+Description=The PHP FastCGI Process Manager (version @PHP_VERSION@)
+Documentation=man:php-fpm@PHP_VERSION@(8)
+After=network.target
+
+[Service]
+Type=notify
+PIDFile=/run/php/php@PHP_VERSION@-fpm.pid
+ExecStartPre=/usr/sbin/php-fpm@PHP_VERSION@ --test
+ExecStart=/usr/sbin/php-fpm@PHP_VERSION@ --nodaemonize --fpm-config /etc/php/@PHP_VERSION@/fpm/php-fpm.conf
+ExecReload=/bin/kill -USR2 $MAINPID
+PrivateTmp=true
+Restart=on-failure
+RestartSec=5s
+
+# Ограничения ресурсов (опционально, раскомментируйте при необходимости)
+# LimitNOFILE=65535
+# LimitCORE=infinity
+
+[Install]
+WantedBy=multi-user.target
