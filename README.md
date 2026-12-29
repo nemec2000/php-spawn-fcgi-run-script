@@ -18,6 +18,7 @@
 * ✅ Проверка конфигурации перед перезапуском (`configtest`)
 * ✅ Гибкая настройка через переменные окружения
 * ✅ Готовый systemd unit-файл в репозитории
+* ✅ Примеры конфигурации для Nginx и Apache
 
 ---
 
@@ -29,7 +30,9 @@
 | PHP-FPM | 7.4+ (рекомендуется 8.2+) |
 | systemd | при наличии (Ubuntu 16.04+, Debian 8+) |
 
-## Установка
+---
+
+## Быстрый старт
 
 ### 1. Установите PHP-FPM
 
@@ -46,24 +49,34 @@ sudo apt install php8.2-fpm php8.2-cli php8.2-common
 ```bash
 git clone https://github.com/nemec2000/php-spawn-fcgi-run-script.git
 cd php-spawn-fcgi-run-script
+git checkout php-spawn-fcgi-run-script-2.0
 chmod +x php-fastcgi.sh
 ```
 
-### 3. Настройте окружение (опционально)
-
-Создайте файл `.env` или экспортируйте переменные перед запуском:
+### 3. Проверьте установку
 
 ```bash
-export PHP_VERSION=8.2
-export PHP_USER=www-data
-export PHP_GROUP=www-data
-export PHP_BIND=127.0.0.1:9000
-export PHP_USE_SOCKET=true
+sudo ./php-fastcgi.sh configtest
+sudo ./php-fastcgi.sh version
 ```
 
-## Использование
+### 4. Запустите PHP-FPM
 
-### Команды скрипта
+```bash
+sudo ./php-fastcgi.sh start
+```
+
+### 5. Добавьте в автозагрузку (рекомендуется)
+
+```bash
+sudo systemctl enable php8.2-fpm
+```
+
+---
+
+## Использование скрипта
+
+### Команды
 
 | Команда | Описание |
 |---------|----------|
@@ -92,6 +105,9 @@ sudo ./php-fastcgi.sh status
 
 # Полная перезагрузка
 sudo ./php-fastcgi.sh restart
+
+# Узнать версию PHP-FPM
+sudo ./php-fastcgi.sh version
 ```
 
 ### Управление через systemd (рекомендуется)
@@ -104,9 +120,36 @@ sudo systemctl stop php8.2-fpm
 sudo systemctl restart php8.2-fpm
 sudo systemctl status php8.2-fpm
 sudo systemctl enable php8.2-fpm   # автозапуск при старте системы
+sudo systemctl disable php8.2-fpm  # отключить автозапуск
 ```
 
-Unit-файл: `php-fastcgi.service` (скопируйте в `/etc/systemd/system/` и замените `@PHP_VERSION@` на нужную версию).
+Unit-файл: `php-fastcgi.service` — скопируйте в `/etc/systemd/system/` и замените `@PHP_VERSION@` на нужную версию, затем выполните:
+
+```bash
+sudo cp php-fastcgi.service /etc/systemd/system/php8.2-fpm.service
+sudo sed -i 's/@PHP_VERSION@/8.2/g' /etc/systemd/system/php8.2-fpm.service
+sudo systemctl daemon-reload
+sudo systemctl enable php8.2-fpm
+```
+
+---
+
+## Переменные окружения
+
+| Переменная | Описание | По умолчанию |
+|------------|----------|--------------|
+| `PHP_VERSION` | Версия PHP | `8.2` |
+| `PHP_USER` | Пользователь пулов | `www-data` |
+| `PHP_GROUP` | Группа пулов | `www-data` |
+| `PHP_BIND` | TCP-адрес (127.0.0.1:порт) | `127.0.0.1:9000` |
+| `PHP_USE_SOCKET` | Использовать UNIX-сокет вместо TCP | `true` |
+| `PHP_SOCKET` | Путь к UNIX-сокету | `/run/php/php{X.X}-fpm.sock` |
+
+Пример использования:
+
+```bash
+sudo PHP_VERSION=8.3 PHP_USER=www-data ./php-fastcgi.sh restart
+```
 
 ---
 
@@ -133,6 +176,7 @@ pm.max_children = 50
 pm.start_servers = 5
 pm.min_spare_servers = 5
 pm.max_spare_servers = 35
+request_terminate_timeout = 300
 ```
 
 После изменений выполните:
@@ -143,11 +187,47 @@ sudo ./php-fastcgi.sh reload
 
 ---
 
-## Системные требования и права
+## Настройка веб-сервера
 
-Скрипт должен запускаться от имени `root` (через `sudo`), так как управление системными сервисами требует привилегий.
+### Nginx
 
-Пользователь `www-data` должен существовать в системе (создаётся автоматически при установке пакетов `php*-fpm` и `apache2`/`nginx`).
+Добавьте в блок `server` вашего сайта:
+
+```nginx
+location ~ \.php$ {
+    include snippets/fastcgi-php.conf;
+    fastcgi_pass 127.0.0.1:9000;
+    # или для сокета:
+    # fastcgi_pass unix:/run/php/php8.2-fpm.sock;
+    fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    include fastcgi_params;
+}
+```
+
+После изменений:
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+### Apache (mod_proxy_fcgi)
+
+```apache
+<FilesMatch "\.php$">
+    SetHandler "proxy:fcgi://127.0.0.1:9000"
+    # или для сокета:
+    # SetHandler "proxy:unix:/run/php/php8.2-fpm.sock|fcgi://localhost"
+</FilesMatch>
+```
+
+Включите модули:
+
+```bash
+sudo a2enmod proxy proxy_fcgi setenvif
+sudo a2enconf php8.2-fpm
+sudo systemctl restart apache2
+```
 
 ---
 
@@ -161,7 +241,19 @@ sudo ./php-fastcgi.sh reload
 | `killall` | `systemctl stop` |
 | Нет systemd | Полная поддержка systemd |
 
-Старый скрипт ориентирован на **PHP 5**, который erreichte конца жизни (EOL) ещё в декабре 2018 года. Рекомендуется полный переход на PHP-FPM.
+Старый скрипт ориентирован на **PHP 5**, который достиг конца жизни (EOL) ещё в декабре 2018 года. Рекомендуется полный переход на PHP-FPM.
+
+---
+
+## Чеклист перед публикацией
+
+- [ ] Установлен пакет `php{X.X}-fpm`
+- [ ] Проверка конфигурации проходит: `sudo ./php-fastcgi.sh configtest`
+- [ ] PHP-FPM запускается: `sudo ./php-fastcgi.sh start`
+- [ ] Статус сервиса активен: `sudo ./php-fastcgi.sh status`
+- [ ] Веб-сервер (Nginx/Apache) перенаправляет PHP-запросы на `127.0.0.1:9000`
+- [ ] PHP-страница открывается в браузере без ошибок
+- [ ] Сервис добавлен в автозагрузку: `sudo systemctl enable php{X.X}-fpm`
 
 ---
 
@@ -170,6 +262,7 @@ sudo ./php-fastcgi.sh reload
 * Не запускайте скрипт от имени обычного пользователя без `sudo`.
 * Ограничьте доступ к сокету/порту PHP-FPM только локальным интерфейсам (`127.0.0.1` или UNIX-сокет).
 * Используйте отдельные пулы для разных сайтов, если необходимо изолировать окружения.
+* Закройте порт 9000 от внешнего доступа через firewall (ufw/iptables).
 
 ---
 
@@ -181,7 +274,7 @@ sudo ./php-fastcgi.sh reload
 
 ## Вклад
 
-Пулреквесты и отчёты об ошибках приветствуются. Перед отправкой изменений пожалуйста проверяйте скрипт командой:
+Пулреквесты и отчёты об ошибках приветствуются. Перед отправкой изменений проверьте скрипт:
 
 ```bash
 bash -n php-fastcgi.sh
